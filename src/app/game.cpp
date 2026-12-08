@@ -201,7 +201,7 @@ bool Game::init(const Options& opt) {
     SDL_RendererInfo info;
     if (SDL_GetRendererInfo(renderer_, &info) == 0) vsync_ = (info.flags & SDL_RENDERER_PRESENTVSYNC) != 0;
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
-    frameTex_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, kWorldW, kWorldH);
+    frameTex_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, kFineW, kFineH);
     if (!frameTex_) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Could not create texture: %s", SDL_GetError());
         return false;
@@ -271,7 +271,7 @@ int Game::runScreenshot(const Options& opt) {
                      double(match_->clock()), double(match_->fighter(0).health), double(match_->fighter(1).health));
     }
     drawFrame();
-    return saveBmp(frame_, opt.width, opt.height, cover_, opt.screenshot, cover_ ? coverFocus_ : -1.f) ? 0 : 1;
+    return saveBmp(fine_, opt.width, opt.height, cover_, opt.screenshot, cover_ ? coverFocus_ * float(kFine) : -1.f) ? 0 : 1;
 }
 
 // Matches are deterministic, so seeds can be auditioned headlessly: the one
@@ -348,7 +348,7 @@ int Game::runRecord(const Options& opt) {
     auto frame = [&] {
         update(dt);
         drawFrame();
-        const std::vector<uint8_t> px = scaleRGB(frame_, opt.width, opt.height, false, false);
+        const std::vector<uint8_t> px = scaleRGB(fine_, opt.width, opt.height, false, false);
         if (std::fwrite(px.data(), 1, px.size(), out) != px.size()) ok = false;
         ++frames;
     };

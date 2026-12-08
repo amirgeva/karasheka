@@ -14,8 +14,10 @@ a strike key and a guard key, in the spirit of the one-button joystick
 karate games of the 1980s: the nine directions on their own move, with strike
 they attack, and with guard they block high, mid or low.
 
-The whole game is drawn at 320 x 180 in crisp pixels and scaled up to the
-window. Every fighter, room and piece of furniture is drawn by code, and every
+The game is drawn in crisp pixels: the rooms, the furniture and the menus at
+320 x 180, the karateka twice as fine, at 640 x 360, all scaled up to the
+window by whole numbers (720p, 1080p, 1440p and 4K exactly). Every fighter,
+room and piece of furniture is drawn by code, and every
 sound (including the shouts) is synthesized, so the game ships with no asset
 files.
 
@@ -185,12 +187,23 @@ attack, and how well they judge range.
   the fist or foot. A kick hits exactly where the foot is drawn, and ducking
   works because the crouching body is actually lower. Moves blend between
   chamber, strike and recovery poses.
-* **Pixel art from shapes.** Limbs are thick capsules with a dark outline and
-  three-tone shading, rasterized without anti-aliasing into a 320 x 180
-  frame (`src/gfx/art.cpp`). The rooms (wallpaper, windows, perspective
-  floors) and the furniture sprites are drawn the same way. The frame is
-  blown up by a whole number with no filtering, then filtered down to the
-  window, so pixels stay crisp at any window size.
+* **Pixel art from shapes.** A karateka is built from smooth outlines hung
+  on the skeleton, a layer at a time (the far arm, the far leg, the body,
+  the near leg, the belt, the head, the near arm): a loose gi with wide
+  sleeves and trouser legs, a belt knotted in front, a headband with its
+  tails flying, bare feet, closed fists and a face in profile
+  (`src/gfx/karateka.cpp`, the way the duellists of the sibling game
+  [Caribbean Trolls](https://github.com/amirgeva/CaribbeanTrolls) are drawn).
+  Each layer is shaded in three tones by how near its lit and shadowed
+  edges a pixel lies, and outlined in ink against the room but only in a
+  darker tone against the rest of the body, so the figure reads as one
+  person. The rooms (wallpaper, windows, perspective floors) and the
+  furniture sprites are drawn into a 320 x 180 frame (`src/gfx/art.cpp`)
+  that is doubled with Scale2x, which smooths its slanting edges; the
+  karateka are drawn into that 640 x 360 frame at its full resolution, and
+  the effects, the HUD and the menus, at 320 x 180, are doubled on top. The
+  frame is blown up by a whole number with no filtering, then filtered down
+  to the window, so pixels stay crisp at any window size.
 * **Deterministic.** The fight runs in fixed 1/60 s ticks with its own
   seeded random generator and no SDL, so the tests and the recording tool
   play whole matches headlessly.

@@ -1,8 +1,8 @@
 #pragma once
 
-// A small software framebuffer. The whole game is drawn at 320 x 180 into
-// one of these (crisp, unfiltered pixels, the way old home computers did it)
-// and scaled up to the window at the end.
+// A small software framebuffer. The game is drawn into these in crisp,
+// unfiltered pixels, the way old home computers did it, and scaled up to the
+// window at the end.
 
 #include <cstdint>
 #include <string>
@@ -61,5 +61,9 @@ private:
     int w_ = 0, h_ = 0;
     std::vector<uint32_t> px_;
 };
+
+// Pixel art at twice the size, its slanting edges smoothed (Scale2x). `dst`
+// must be twice as wide and as high as `src`.
+void scale2x(const Image& src, Image& dst);
 
 }  // namespace kara

@@ -15,6 +15,12 @@
 
 namespace kara {
 
+// The room, the menus and the HUD are laid out in the 320 x 180 world frame;
+// what is shown is a frame twice as fine, in which the karateka are drawn.
+constexpr int kFine = 2;
+constexpr int kFineW = kWorldW * kFine;
+constexpr int kFineH = kWorldH * kFine;
+
 struct Options {
     int width = 1280;
     int height = 720;
@@ -82,6 +88,7 @@ private:
 
     // Rendering (render.cpp).
     void drawFrame();
+    void overlayDoubled();  // frame_ (over transparent) onto fine_, each pixel doubled
     void present();
     const Image& roomImage(int room);
     void drawWorld(const Match& m);
@@ -99,7 +106,7 @@ private:
 
     SDL_Window* window_ = nullptr;
     SDL_Renderer* renderer_ = nullptr;
-    SDL_Texture* frameTex_ = nullptr;  // the 320x180 frame, nearest filtering
+    SDL_Texture* frameTex_ = nullptr;  // the shown (640 x 360) frame, nearest filtering
     SDL_Texture* scaleTex_ = nullptr;  // integer upscale of it, filtered down to the window
     int scaleK_ = 0;
     bool running_ = true;
@@ -124,7 +131,8 @@ private:
     float coverView_ = 320.f;   // cover: width of the frame that stays in the picture
     float coverFocus_ = 160.f;  // cover: frame column kept in the middle
 
-    Image frame_{kWorldW, kWorldH};
+    Image frame_{kWorldW, kWorldH};  // the room, then (over transparent) effects, HUD and menus
+    Image fine_{kFineW, kFineH};     // the frame shown: frame_ doubled, the karateka drawn into it
     std::array<Image, kRoomCount> rooms_;
     std::array<Image, kPieceCount> pieces_;
     std::array<Image, kPieceCount> debris_;

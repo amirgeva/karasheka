@@ -38,6 +38,7 @@ add_library(kara_art STATIC
   src/gfx/image.cpp
   src/gfx/font.cpp
   src/gfx/art.cpp
+  src/gfx/karateka.cpp
 )
 target_include_directories(kara_art PUBLIC src)
 target_link_libraries(kara_art PUBLIC kara_core)

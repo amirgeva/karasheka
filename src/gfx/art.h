@@ -14,9 +14,12 @@ namespace kara::art {
 constexpr int kLooks = 2;
 uint32_t playerColor(int fighter);  // HUD colour: the headband
 
-// A karateka drawn from its skeleton: gi, belt, headband, outlined pixels.
-// `flash` draws it white (just hit); `time` waves the headband tails.
-void drawFighter(Image& img, const Skeleton& s, int look, bool flash, float time);
+// A karateka drawn from its skeleton (src/gfx/karateka.cpp): gi, belt,
+// headband, bare feet, closed fists, a face in profile. The skeleton is in
+// world pixels and the figure is drawn `scale` times as fine; nothing is
+// drawn below `ground`. `flash` draws it white (just hit); `time` waves the
+// headband and the belt.
+void drawFighter(Image& img, const Skeleton& s, int look, bool flash, float time, float ground, int scale);
 
 // The room behind the action: wall, window, pictures, floor. Opaque 320 x 180.
 void paintRoom(Image& img, int room);

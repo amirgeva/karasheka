@@ -78,9 +78,15 @@ const Image& Game::roomImage(int room) {
 void Game::drawFrame() {
     frame_.clear(opaque(0x000000));
     const Match* m = scene_ == Scene::Menu ? demo_.get() : match_.get();
-    if (m) drawWorld(*m);
+    if (m) {
+        drawWorld(*m);  // leaves frame_ transparent but for the effects
+    } else {
+        scale2x(frame_, fine_);
+        frame_.clear(0u);
+    }
     if (cover_) {
         drawCover();
+        overlayDoubled();
         return;
     }
     if (scene_ == Scene::Menu) {
@@ -93,18 +99,43 @@ void Game::drawFrame() {
     }
     if (help_) drawHelp();
     if (flash_ > 0.f) frame_.fill(0, 0, kWorldW, kWorldH, argb(255, 255, 255, int(flash_ / 0.18f * 200.f)));
+    overlayDoubled();
+}
+
+// Lays frame_, drawn over transparent (so its colours are premultiplied by
+// their alpha), onto fine_ with every pixel doubled: the effects, the HUD and
+// the menus over the room and the karateka.
+void Game::overlayDoubled() {
+    for (int y = 0; y < kWorldH; ++y)
+        for (int x = 0; x < kWorldW; ++x) {
+            const uint32_t c = frame_.get(x, y);
+            const uint32_t a = c >> 24;
+            if (a == 0) continue;
+            for (int dy = 0; dy < kFine; ++dy)
+                for (int dx = 0; dx < kFine; ++dx) {
+                    const int fx = x * kFine + dx, fy = y * kFine + dy;
+                    if (a == 255) {
+                        fine_.set(fx, fy, c);
+                        continue;
+                    }
+                    const uint32_t d = fine_.get(fx, fy), ia = 255u - a;
+                    auto ch = [&](int s) { return ((c >> s) & 255u) + (((d >> s) & 255u) * ia + 127u) / 255u; };
+                    fine_.set(fx, fy, 0xFF000000u | (std::min(255u, ch(16)) << 16) | (std::min(255u, ch(8)) << 8) |
+                                          std::min(255u, ch(0)));
+                }
+        }
 }
 
 void Game::present() {
     if (!renderer_ || !frameTex_) return;
-    SDL_UpdateTexture(frameTex_, nullptr, frame_.data(), kWorldW * 4);
+    SDL_UpdateTexture(frameTex_, nullptr, fine_.data(), kFineW * 4);
     int w = 0, h = 0;
     SDL_GetRendererOutputSize(renderer_, &w, &h);
     SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255);
     SDL_RenderClear(renderer_);
-    const float s = std::min(float(w) / float(kWorldW), float(h) / float(kWorldH));
-    const SDL_FRect dst{std::floor((float(w) - float(kWorldW) * s) * 0.5f),
-                        std::floor((float(h) - float(kWorldH) * s) * 0.5f), float(kWorldW) * s, float(kWorldH) * s};
+    const float s = std::min(float(w) / float(kFineW), float(h) / float(kFineH));
+    const SDL_FRect dst{std::floor((float(w) - float(kFineW) * s) * 0.5f),
+                        std::floor((float(h) - float(kFineH) * s) * 0.5f), float(kFineW) * s, float(kFineH) * s};
     const bool whole = std::fabs(s - std::round(s)) < 0.001f;
     if (!whole) {
         // Sharp scaling: blow the frame up by a whole number with no
@@ -113,8 +144,8 @@ void Game::present() {
         if (k != scaleK_ || !scaleTex_) {
             if (scaleTex_) SDL_DestroyTexture(scaleTex_);
             SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
-            scaleTex_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, kWorldW * k,
-                                          kWorldH * k);
+            scaleTex_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, kFineW * k,
+                                          kFineH * k);
             SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
             scaleK_ = k;
         }
@@ -156,15 +187,19 @@ void Game::drawWorld(const Match& m) {
     }
 
     // Shadows on whatever surface is below each fighter.
+    float surface[2] = {kFloorY, kFloorY};
     for (int i = 0; i < 2; ++i) {
         const Fighter& f = m.fighter(i);
-        float surface = kFloorY;
         for (const Furniture& p : pieces)
-            if (!p.broken && f.x >= p.x0() && f.x <= p.x1() && p.topY() >= f.y - 1.f) surface = std::min(surface, p.topY());
-        const float height = surface - f.y;
+            if (!p.broken && f.x >= p.x0() && f.x <= p.x1() && p.topY() >= f.y - 1.f)
+                surface[i] = std::min(surface[i], p.topY());
+        const float height = surface[i] - f.y;
         const float rx = std::max(4.f, 10.f - height * 0.08f);
-        img.ellipse(f.x + float(ox), surface + float(oy), rx, 2.f, argb(20, 10, 20, 90));
+        img.ellipse(f.x + float(ox), surface[i] + float(oy), rx, 2.f, argb(20, 10, 20, 90));
     }
+
+    // That much at the world's size; the karateka themselves twice as fine.
+    scale2x(img, fine_);
 
     // The attacker is drawn last, so its strike shows.
     int order[2] = {0, 1};
@@ -172,8 +207,11 @@ void Game::drawWorld(const Match& m) {
     for (int i : order) {
         const Fighter& f = m.fighter(i);
         const Skeleton s = offset(f.skel, float(ox), float(oy));
-        art::drawFighter(img, s, i, f.flash > 4 && !cover_, m.clock() + float(i));
+        art::drawFighter(fine_, s, i, f.flash > 4 && !cover_, m.clock() + float(i), surface[i] + float(oy) + 1.f, kFine);
     }
+
+    // The rest goes on top of them, with the HUD.
+    img.clear(0u);
 
     for (const Burst& b : bursts_) {
         const float k = b.t / b.life;
@@ -443,17 +481,18 @@ void Game::drawCover() {
 
 // A sheet of every pose, for tuning the skeleton (--scene poses).
 Image Game::drawPoses() {
-    const int cols = 8, cellW = 80, cellH = 84;
+    const int k = kFine;  // as fine as in the fight
+    const int cols = 8, cellW = 80 * k, cellH = 84 * k;
     const int rows = (kPoseCount + cols - 1) / cols;
     Image img(cols * cellW, rows * cellH, opaque(0x6E6A78));
     for (int i = 0; i < kPoseCount; ++i) {
         const int cx = (i % cols) * cellW, cy = (i / cols) * cellH;
         img.fill(cx, cy, cellW - 1, cellH - 1, opaque(0x8C8898));
-        const float floorY = float(cy + cellH - 14);
-        img.fill(cx, int(floorY), cellW - 1, 1, opaque(0x4A4658));
-        const Skeleton s = solve(pose(PoseId(i)), float(cx + cellW / 2 - 6), floorY, 1);
-        art::drawFighter(img, s, i % 2, false, 0.f);
-        img.text(poseName(PoseId(i)), cx + 2, cy + cellH - 10, opaque(0xFFFFFF));
+        const float floorY = float((cy + cellH) / k - 14);
+        img.fill(cx, int(floorY) * k + k, cellW - 1, 1, opaque(0x4A4658));
+        const Skeleton s = solve(pose(PoseId(i)), float((cx + cellW / 2) / k - 6), floorY, 1);
+        art::drawFighter(img, s, i % 2, false, 0.f, floorY + 1.f, k);
+        img.text(poseName(PoseId(i)), cx + 2, cy + cellH - 8 * k, opaque(0xFFFFFF), k);
     }
     return img;
 }

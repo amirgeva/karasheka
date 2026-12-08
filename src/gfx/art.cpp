@@ -7,73 +7,14 @@
 
 #include "core/rng.h"
 #include "gfx/font.h"
+#include "gfx/ramp.h"
 
 namespace kara::art {
 namespace {
 
-constexpr uint32_t kInk = opaque(0x1E1619);  // outlines
-constexpr uint32_t kWhite = opaque(0xFFFFFF);
-const Vec kLight{-0.45f, -0.89f};              // toward the light: up and to the left
 constexpr int kWallBottom = 141;               // wall rows 0..140, baseboard below
 constexpr int kFloorTop = 148;                 // first floor row
 constexpr float kVanishY = 60.f;               // the floor's vanishing point
-
-struct Ramp {
-    uint32_t hi, base, lo;
-};
-
-Ramp rampOf(uint32_t base, float hi = 1.16f, float lo = 0.76f) { return Ramp{shade(base, hi), base, shade(base, lo)}; }
-Ramp darker(const Ramp& r, float f) { return Ramp{shade(r.hi, f), shade(r.base, f), shade(r.lo, f)}; }
-
-struct Look {
-    uint32_t gi, skin, hair, belt, band;
-};
-
-const Look kLookTable[kLooks] = {
-    {opaque(0xF1EEE6), opaque(0xE3A97F), opaque(0x2A1D17), opaque(0x1C1818), opaque(0xD9302E)},
-    {opaque(0x34458A), opaque(0xC68A5E), opaque(0x5B3419), opaque(0x8A5A2B), opaque(0xF2C230)},
-};
-
-Vec norm(Vec v) {
-    const float l = length(v);
-    return l > 1e-4f ? v * (1.f / l) : Vec{0.f, -1.f};
-}
-
-Vec closest(Vec p, Vec a, Vec b) {
-    const Vec ab = b - a;
-    const float len2 = dot(ab, ab);
-    const float t = len2 > 1e-6f ? clamp01(dot(p - a, ab) / len2) : 0.f;
-    return a + ab * t;
-}
-
-// A limb with cylinder shading: lit along its upper-left side.
-void fillPart(Image& img, Vec a, Vec b, float r, const Ramp& rp) {
-    const int x0 = int(std::floor(std::min(a.x, b.x) - r)), x1 = int(std::ceil(std::max(a.x, b.x) + r));
-    const int y0 = int(std::floor(std::min(a.y, b.y) - r)), y1 = int(std::ceil(std::max(a.y, b.y) + r));
-    for (int y = y0; y <= y1; ++y)
-        for (int x = x0; x <= x1; ++x) {
-            const Vec p{float(x) + 0.5f, float(y) + 0.5f};
-            const Vec q = closest(p, a, b);
-            const Vec d = p - q;
-            const float dist = length(d);
-            if (dist > r) continue;
-            const float l = dot(d, kLight) / std::max(r, 0.8f);
-            img.set(x, y, l > 0.38f ? rp.hi : (l < -0.32f ? rp.lo : rp.base));
-        }
-}
-
-struct Part {
-    Vec a, b;
-    float r;
-    Ramp ramp;
-};
-
-// Outlines first, then fills, so a limb has no seams at its own joints but
-// stands out against whatever it overlaps.
-void drawGroup(Image& img, const Part* parts, int n) {
-    for (int i = 0; i < n; ++i) img.capsule(parts[i].a, parts[i].b, parts[i].r + 1.f, kInk);
-    for (int i = 0; i < n; ++i) fillPart(img, parts[i].a, parts[i].b, parts[i].r, parts[i].ramp);
-}
 
 uint32_t hashu(int x, int y, uint32_t seed) {
     uint32_t h = uint32_t(x) * 374761393u + uint32_t(y) * 668265263u + seed * 2246822519u;
@@ -418,102 +359,6 @@ void ceilingShadow(Image& img) {
 }
 
 }  // namespace
-
-uint32_t playerColor(int fighter) { return kLookTable[size_t(std::clamp(fighter, 0, kLooks - 1))].band; }
-
-// ---------------------------------------------------------------- fighters
-
-void drawFighter(Image& img, const Skeleton& s, int look, bool flash, float time) {
-    const Look& lk = kLookTable[size_t(std::clamp(look, 0, kLooks - 1))];
-    Ramp gi = rampOf(lk.gi), skin = rampOf(lk.skin), belt = rampOf(lk.belt, 1.5f, 0.7f);
-    Ramp band = rampOf(lk.band), hair = rampOf(lk.hair, 1.35f, 0.8f);
-    if (flash) gi = skin = belt = band = hair = Ramp{kWhite, kWhite, opaque(0xD8D8E8)};
-    const float fs = float(s.facing);
-
-    auto arm = [&](int i, float dim) {
-        const Ramp g = darker(gi, dim), k = darker(skin, dim);
-        const Vec fdir = norm(s.hand[i] - s.elbow[i]);
-        const Vec sleeve = s.elbow[i] + (s.hand[i] - s.elbow[i]) * 0.5f;
-        const Vec fist = s.hand[i] + fdir * 0.6f;
-        const Part parts[] = {
-            {s.shoulder, s.elbow[i], 2.6f, g},
-            {s.elbow[i], s.hand[i], 2.0f, k},
-            {s.elbow[i], sleeve, 2.5f, g},
-            {fist, fist, 2.4f, k},
-        };
-        drawGroup(img, parts, 4);
-    };
-    auto leg = [&](int i, float dim) {
-        const Ramp g = darker(gi, dim), k = darker(skin, dim);
-        const Part parts[] = {
-            {s.hip, s.knee[i], 3.6f, g},
-            {s.knee[i], s.ankle[i], 3.0f, g},
-            {s.ankle[i], s.toe[i], 1.5f, k},
-        };
-        drawGroup(img, parts, 3);
-    };
-
-    const Vec tdir = norm(s.shoulder - s.hip);
-    Vec perp{-tdir.y, tdir.x};
-    if (perp.x * fs < 0.f || (perp.x == 0.f && perp.y > 0.f)) perp = perp * -1.f;  // toward the front
-
-    // Headband tails, behind everything.
-    const Vec up = s.up;
-    const Vec fwd = Vec{-up.y, up.x} * fs;
-    const Vec knot = s.head - fwd * 4.3f + up * 1.4f;
-    const float w1 = std::sin(time * 11.f), w2 = std::sin(time * 11.f + 1.3f);
-    const Part tails[] = {
-        {knot, knot + Vec{-fs * 6.5f, 1.5f + w1 * 1.4f}, 0.9f, band},
-        {knot, knot + Vec{-fs * 5.f, 4.f + w2 * 1.4f}, 0.9f, band},
-    };
-    drawGroup(img, tails, 2);
-
-    arm(kBack, 0.8f);
-    leg(kBack, 0.8f);
-
-    const Part torso[] = {
-        {s.hip, s.hip - tdir * 4.5f, 5.4f, gi},
-        {s.hip, s.shoulder, 5.4f, gi},
-    };
-    drawGroup(img, torso, 2);
-    // Lapel and belt.
-    const Vec beltC = s.hip + tdir * 2.0f;
-    const Vec neckFront = s.shoulder + perp * 1.0f;
-    const Vec lapelEnd = beltC + tdir * 1.3f + perp * 4.6f;
-    img.line(int(std::floor(neckFront.x)), int(std::floor(neckFront.y)), int(std::floor(lapelEnd.x)),
-             int(std::floor(lapelEnd.y)), gi.lo);
-    fillPart(img, beltC - perp * 5.4f, beltC + perp * 5.4f, 1.1f, belt);
-    const Vec beltKnot = beltC + perp * 4.0f;
-    fillPart(img, beltKnot, beltKnot, 1.5f, belt);
-    img.line(int(beltKnot.x), int(beltKnot.y), int(beltKnot.x + fs * 1.f), int(beltKnot.y + 5.f), belt.base);
-    img.line(int(beltKnot.x), int(beltKnot.y), int(beltKnot.x + fs * 2.5f), int(beltKnot.y + 4.f), belt.lo);
-
-    leg(kFront, 1.f);
-
-    // Neck and head.
-    img.capsule(s.shoulder, s.neck, 3.2f, kInk);
-    img.disc(s.head.x, s.head.y, kHeadR + 1.f, kInk);
-    fillPart(img, s.shoulder, s.neck, 2.2f, skin);
-    {
-        const int x0 = int(std::floor(s.head.x - kHeadR)), x1 = int(std::ceil(s.head.x + kHeadR));
-        const int y0 = int(std::floor(s.head.y - kHeadR)), y1 = int(std::ceil(s.head.y + kHeadR));
-        for (int y = y0; y <= y1; ++y)
-            for (int x = x0; x <= x1; ++x) {
-                const Vec d = Vec{float(x) + 0.5f, float(y) + 0.5f} - s.head;
-                if (length(d) > kHeadR) continue;
-                const Vec n = d * (1.f / kHeadR);
-                const float u = dot(n, up), f = dot(n, fwd), l = dot(n, kLight);
-                const Ramp* rp = &skin;
-                if (u > 0.42f || (f < -0.32f && u > -0.6f)) rp = &hair;
-                if (u > 0.08f && u <= 0.42f) rp = &band;
-                img.set(x, y, l > 0.4f ? rp->hi : (l < -0.35f ? rp->lo : rp->base));
-            }
-        const Vec eye = s.head + fwd * 2.7f - up * 0.4f;
-        img.set(int(std::floor(eye.x)), int(std::floor(eye.y)), flash ? opaque(0x8888AA) : kInk);
-    }
-
-    arm(kFront, 1.f);
-}
 
 // ---------------------------------------------------------------- rooms
 

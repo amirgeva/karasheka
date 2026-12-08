@@ -151,3 +151,28 @@ int Image::textOutlined(const std::string& s, int x, int y, uint32_t c, uint32_t
 }
 
 }  // namespace kara
+
+namespace kara {
+
+void scale2x(const Image& src, Image& dst) {
+    const int w = src.width(), h = src.height();
+    const uint32_t* s = src.data();
+    uint32_t* d = dst.data();
+    for (int y = 0; y < h; ++y) {
+        const uint32_t* row = s + size_t(y) * size_t(w);
+        const uint32_t* above = y > 0 ? row - w : row;
+        const uint32_t* below = y + 1 < h ? row + w : row;
+        uint32_t* out = d + size_t(y) * size_t(w) * 4;
+        for (int x = 0; x < w; ++x) {
+            const uint32_t p = row[x], a = above[x], b = below[x];
+            const uint32_t l = row[std::max(0, x - 1)], r = row[std::min(w - 1, x + 1)];
+            const bool slant = a != b && l != r;
+            out[x * 2] = slant && l == a ? a : p;
+            out[x * 2 + 1] = slant && a == r ? r : p;
+            out[x * 2 + w * 2] = slant && l == b ? l : p;
+            out[x * 2 + w * 2 + 1] = slant && b == r ? r : p;
+        }
+    }
+}
+
+}  // namespace kara
