@@ -47,6 +47,11 @@
     <content_attribute id="violence-cartoon">moderate</content_attribute>
   </content_rating>
   <releases>
+    <release version="1.1.0" date="2026-12-08">
+      <description>
+        <p>A new look for the karateka: shaded figures in a loose gi with a knotted belt, a headband and a face, drawn at twice the resolution. The controls and the fighting are unchanged.</p>
+      </description>
+    </release>
     <release version="1.0.0" date="2026-11-23">
       <description>
         <p>First release.</p>

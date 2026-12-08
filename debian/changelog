@@ -1,3 +1,12 @@
+karasheka (1.1.0-1) UNRELEASED; urgency=medium
+
+  * New look for the karateka: shaded figures in a loose gi with a knotted
+    belt, a headband and a face, drawn at twice the resolution (640x360).
+  * The rooms are smoothed when doubled; the controls and the fighting are
+    unchanged.
+
+ -- Amir Geva <amirgeva@gmail.com>  Tue, 08 Dec 2026 15:57:54 +0200
+
 karasheka (1.0.0-1) UNRELEASED; urgency=medium
 
   * Initial release.

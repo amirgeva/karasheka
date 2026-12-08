@@ -267,21 +267,29 @@ and is shown on the menu.
 
 ### Linux package (.deb)
 
-`tools/build_deb.sh` builds a Debian/Ubuntu package from the files git
-tracks, with the packaging in `debian/`. It runs the tests during the build
-and installs the game in `/usr/games`, with a desktop entry, an icon, AppStream
-metadata and a man page (all in `data/`). Build it on the oldest release you
-want to support, since the package's library dependencies come from the system
-that builds it: a package built on Ubuntu 22.04 installs on 22.04 and newer.
+`debian/` packages the game for Debian and Ubuntu: `/usr/games/karasheka`, a
+desktop entry, an icon, AppStream metadata and a man page (all in `data/`).
+`tools/build_deb.sh` builds it on Debian or Ubuntu. It makes the upstream
+tarball from the files git tracks (with LF line endings, so a Windows checkout
+works too), runs `dpkg-buildpackage` (which also runs the tests) in a clean
+tree, and checks the `.deb`: no missing libraries, and the game renders a
+frame off-screen. The package's library dependencies come from the system that
+builds it, so build on the oldest release you want to support. A build on
+Ubuntu 22.04 installs on 22.04 and newer.
+
+From Windows, `tools/release_linux.sh` runs it in WSL (`Ubuntu-22.04`, or the
+distro in `WSL_DISTRO`), copies the package to `dist/` and, only with
+`--upload`, pushes it to the itch.io `linux-deb` channel:
 
 ```sh
-tools/build_deb.sh --install-deps      # build/deb/karasheka_<version>-1_amd64.deb
-sudo apt install ./build/deb/karasheka_1.0.0-1_amd64.deb
+tools/build_deb.sh --install-deps            # on Debian/Ubuntu; installs missing build tools with sudo
+tools/release_linux.sh                       # on Windows: build in WSL, copy to dist/
+tools/release_linux.sh --upload              # ... and upload to tools/release/itch-target
+sudo apt install ./karasheka_1.1.0-1_amd64.deb   # install the package
 ```
 
 `debian/changelog` must name the same version as `CMakeLists.txt`; the script
-stops if they disagree. On itch.io the package goes to the `linux-deb`
-channel.
+stops if they disagree.
 
 ## Tests
 
@@ -369,7 +377,8 @@ src/core/   skeleton and poses, moves and fight rules, rooms and furniture, comp
 src/gfx/    software framebuffer, 5x7 pixel font, procedural art, anti-aliased canvas for the icon (no SDL)
 src/app/    SDL2 game: menus, input layouts, effects, rendering, synthesized audio, settings
 tools/      icongen (app icon as a Windows .ico at build time), make_media.sh (clip, covers, screenshots),
-            release_windows.sh and release/ (Windows package and itch.io upload)
+            release_windows.sh and release/ (Windows package and itch.io upload),
+            build_deb.sh and release_linux.sh (Debian/Ubuntu package, built in WSL from Windows)
 tests/      headless tests
 docs/       gameplay.mp4, gameplay.gif, cover.png; store/ (itch cover, screenshots, tagline, description)
 ```

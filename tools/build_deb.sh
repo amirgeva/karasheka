@@ -1,38 +1,46 @@
-#!/bin/sh
-# Build Karasheka and package it as a Debian source and binary package.
+#!/usr/bin/env bash
+# Builds the Debian/Ubuntu package (.deb) of the game and checks it.
+# Runs on Debian or Ubuntu, natively or in WSL. From Windows, use
+# tools/release_linux.sh, which runs this in WSL and can upload the result.
 #
 # Usage: tools/build_deb.sh [options]
 #   --install-deps   Install missing build dependencies with apt (uses sudo)
-#   --binary-only    Build only the .deb, not the source package (.dsc)
-#   --sign           Sign the source and .changes with your GPG key
-#   --no-check       Skip the test suite (sets DEB_BUILD_OPTIONS=nocheck)
-#   --no-lintian     Do not run lintian on the result
-#   --out DIR        Where to put the results (default: build/deb)
+#   --source         Also build the source package (.dsc, .debian.tar.xz)
+#   --no-check       Skip the tests (sets DEB_BUILD_OPTIONS=nocheck)
+#   --out DIR        Where to build (default: build/deb, or ~/build/<repo>-deb
+#                    when the repo is on a Windows drive under /mnt)
+#   --copy-to DIR    Copy the finished .deb to DIR
 #   -h, --help       Show this help
 #
-# The packaging lives in debian/. This script creates the upstream tarball
-# (pintsize_<version>.orig.tar.gz) from the files git tracks, unpacks it in a
-# clean directory, adds debian/ and runs dpkg-buildpackage there, so the
-# result is the same as what a Debian buildd or sponsor would produce.
+# The package's library dependencies come from the system it is built on, so
+# build on the oldest release it should install on: a .deb built on Ubuntu
+# 22.04 installs on 22.04 and every newer release.
 #
-# Build on the oldest Debian/Ubuntu release you want to support: the
-# package's library dependencies are computed from the system it is built on.
-set -eu
+# The upstream tarball (<source>_<version>.orig.tar.gz) holds the files git
+# tracks or would track, except debian/, with LF line endings and the file
+# modes git records, so a Windows checkout gives the same tarball as a Linux
+# one. It is unpacked in the build folder, debian/ is added and
+# dpkg-buildpackage runs there. The .deb is then checked: its version, no
+# missing libraries, and the game must render a frame off-screen.
+set -euo pipefail
 
-die() { echo "build-deb: error: $*" >&2; exit 1; }
-info() { echo "build-deb: $*"; }
-usage() { sed -n '2,/^#   -h/s/^# \{0,1\}//p' "$0"; }
+# ---- CONFIG -------------------------------------------------------------
+EXE_NAME=karasheka                     # installed as /usr/games/$EXE_NAME
+SMOKE_ARGS=(--screenshot @DIR@/smoke.bmp --scene menu)   # must write @DIR@/smoke.bmp
+# -------------------------------------------------------------------------
 
-install_deps=0 binary_only=0 sign=0 no_check=0 lintian=1 out=
-while [ $# -gt 0 ]; do
+die() { echo "build_deb: error: $*" >&2; exit 1; }
+info() { echo "build_deb: $*"; }
+usage() { sed -n '6,/^#   -h/s/^# \{0,1\}//p' "$0"; }
+
+install_deps=0 source_pkg=0 no_check=0 out= copy_to=
+while [[ $# -gt 0 ]]; do
     case "$1" in
         --install-deps) install_deps=1 ;;
-        --binary-only)  binary_only=1 ;;
-        --sign)         sign=1 ;;
+        --source)       source_pkg=1 ;;
         --no-check)     no_check=1 ;;
-        --no-lintian)   lintian=0 ;;
-        --out)          [ $# -ge 2 ] || die "--out needs a directory"; out=$2; shift ;;
-        --out=*)        out=${1#--out=} ;;
+        --out)          [[ $# -ge 2 ]] || die "--out needs a directory"; out=$2; shift ;;
+        --copy-to)      [[ $# -ge 2 ]] || die "--copy-to needs a directory"; copy_to=$2; shift ;;
         -h|--help)      usage; exit 0 ;;
         *)              usage >&2; die "unknown option: $1" ;;
     esac
@@ -41,106 +49,140 @@ done
 
 top=$(cd "$(dirname "$0")/.." && pwd)
 cd "$top"
-[ -f debian/control ] || die "debian/control not found in $top"
-out=${out:-$top/build/deb}
-mkdir -p "$out"
-out=$(cd "$out" && pwd)
-
-# --- Tools and build dependencies -------------------------------------------
-for tool in dpkg-buildpackage dpkg-parsechangelog dpkg-checkbuilddeps tar gzip; do
-    command -v "$tool" >/dev/null 2>&1 || die "$tool not found (sudo apt install dpkg-dev)"
+[[ -f debian/control ]] || die "debian/control not found in $top"
+for tool in dpkg-buildpackage dpkg-parsechangelog dpkg-checkbuilddeps dpkg-deb git tar gzip; do
+    command -v "$tool" >/dev/null 2>&1 || die "$tool not found (sudo apt install dpkg-dev debhelper git)"
 done
 
-if ! missing=$(dpkg-checkbuilddeps 2>&1); then
-    if [ "$install_deps" = 1 ]; then
+# dpkg-deb refuses the permissions of Windows drives, so build in Linux.
+if [[ -z "$out" ]]; then
+    case "$top" in
+        /mnt/[a-z]/*) out=$HOME/build/$(basename "$top")-deb ;;
+        *)            out=$top/build/deb ;;
+    esac
+fi
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+case "$out" in /mnt/[a-z]/*) die "--out must be a Linux folder, not a Windows drive: $out" ;; esac
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+# A copy of debian/ with LF line endings (a Windows checkout may have CRLF).
+mkdir -p "$work/debian"
+(cd debian && find . -type f) | while IFS= read -r f; do
+    mkdir -p "$work/debian/$(dirname "$f")"
+    sed 's/\r$//' "debian/$f" > "$work/debian/$f"
+    chmod 644 "$work/debian/$f"
+done
+chmod 755 "$work/debian/rules"
+
+# --- Build dependencies -----------------------------------------------------
+if ! missing=$(dpkg-checkbuilddeps "$work/debian/control" 2>&1); then
+    if [[ $install_deps == 1 ]]; then
         info "installing build dependencies"
         sudo apt-get update
-        # Reads Build-Depends from debian/control (apt >= 1.1).
         sudo apt-get install -y --no-install-recommends dpkg-dev
-        sudo apt-get build-dep -y "$top"
+        sudo apt-get build-dep -y "$work"
     else
         echo "$missing" >&2
-        die "missing build dependencies; rerun with --install-deps or install them with: sudo apt-get build-dep ."
+        die "missing build dependencies; rerun with --install-deps"
     fi
 fi
 
-# --- Version and upstream tarball -------------------------------------------
-source=$(dpkg-parsechangelog -S Source)
-version=$(dpkg-parsechangelog -S Version)
+# --- Version ----------------------------------------------------------------
+changelog=$work/debian/changelog
+source=$(dpkg-parsechangelog -l "$changelog" -S Source)
+version=$(dpkg-parsechangelog -l "$changelog" -S Version)
 upstream=${version#*:}         # drop epoch
 upstream=${upstream%-*}        # drop Debian revision
-timestamp=$(dpkg-parsechangelog -S Timestamp)
-orig="$out/${source}_${upstream}.orig.tar.gz"
-srcdir="$out/${source}-${upstream}"
-
-# CMakeLists.txt holds the version; debian/changelog must agree with it.
-file_version=$(sed -n 's/^project(Karasheka VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
-if [ "$file_version" != "$upstream" ]; then
-    die "debian/changelog says $upstream but CMakeLists.txt says ${file_version:-nothing}"
-fi
-
+timestamp=$(dpkg-parsechangelog -l "$changelog" -S Timestamp)
+cmake_version=$(sed -n 's/^project([A-Za-z0-9_]* VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt | tr -d '\r')
+[[ "$cmake_version" == "$upstream" ]] ||
+    die "debian/changelog says $upstream but CMakeLists.txt says ${cmake_version:-nothing}; add a changelog entry (dch -v $cmake_version-1)"
 info "packaging $source $version"
 
-# Upstream files: everything git tracks or would track, except debian/.
-if git -C "$top" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    if [ -n "$(git -C "$top" status --porcelain)" ]; then
-        info "warning: working tree has uncommitted changes; they are included"
-    fi
-    list_files() {
-        git -C "$top" ls-files -z --cached --others --exclude-standard \
-            | tr '\0' '\n' | grep -v '^debian/' | while IFS= read -r f; do
-                [ -e "$f" ] && printf '%s\n' "$f"   # skip deleted files
-            done
-    }
-else
-    list_files() {
-        find . -path ./debian -prune -o -path ./build -prune -o -path './build-*' -prune \
-            -o -path ./.git -prune -o -type f -print | sed 's|^\./||'
-    }
+# --- Upstream tarball -------------------------------------------------------
+git rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "$top is not a git checkout"
+# autocrlf=true: CRLF files in a Windows checkout are not changes. No optional
+# locks: do not write this system's file stats into a Windows checkout's index.
+if [[ -n "$(git -c core.autocrlf=true --no-optional-locks status --porcelain -- . ':!debian')" ]]; then
+    info "warning: the working tree has uncommitted changes; they are included"
 fi
 
-# Reproducible tarball: fixed order, owner and mtime (taken from the changelog).
-tmplist=$(mktemp)
-trap 'rm -f "$tmplist"' EXIT
-list_files | LC_ALL=C sort > "$tmplist"
-[ -s "$tmplist" ] || die "no source files found"
-tar --create --format=gnu --no-recursion \
-    --transform="s|^|${source}-${upstream}/|" \
-    --owner=0 --group=0 --numeric-owner --mtime="@$timestamp" \
-    --use-compress-program="gzip -9n" \
-    --file="$orig.tmp" --files-from="$tmplist" || die "creating $orig failed"
+name=$source-$upstream
+stage=$work/stage/$name
+mkdir -p "$stage"
+declare -A executable=()
+while IFS= read -r -d '' entry; do
+    if [[ ${entry%% *} == 100755 ]]; then executable[${entry#*$'\t'}]=1; fi
+done < <(git ls-files -s -z)
+
+count=0
+while IFS= read -r -d '' entry; do
+    path=${entry#*$'\t'}
+    if [[ $path == debian/* || ! -f $path ]]; then continue; fi   # packaging, deleted files
+    eol=$(echo "${entry%%$'\t'*}" | awk '{print $2}')      # w/lf, w/crlf, w/-text, ...
+    mkdir -p "$stage/$(dirname "$path")"
+    case "$eol" in
+        w/crlf|w/mixed) sed 's/\r$//' "$path" > "$stage/$path" ;;
+        *)              cp "$path" "$stage/$path" ;;
+    esac
+    chmod "$([[ -n ${executable[$path]:-} ]] && echo 755 || echo 644)" "$stage/$path"
+    count=$((count + 1))
+done < <(git ls-files -z --eol --cached --others --exclude-standard)
+[[ $count -gt 0 ]] || die "no source files found"
+
+# Reproducible: fixed order, owner and mtime (the changelog's date).
+orig=$out/${source}_${upstream}.orig.tar.gz
+tar --create --format=gnu --sort=name -C "$work/stage" \
+    --owner=0 --group=0 --numeric-owner --mtime="@$timestamp" "$name" | gzip -9n > "$orig.tmp"
 mv "$orig.tmp" "$orig"
-info "wrote $orig"
+info "wrote $orig ($count files)"
 
 # --- Build in a clean tree --------------------------------------------------
+srcdir=$out/$name
 rm -rf "$srcdir"
 tar -xzf "$orig" -C "$out"
-cp -a debian "$srcdir/debian"
+cp -a "$work/debian" "$srcdir/debian"
 
-set -- -us -uc
-[ "$sign" = 1 ] && set --
-if [ "$binary_only" = 1 ]; then set -- "$@" -b; else set -- "$@" -sa; fi
-if [ "$no_check" = 1 ]; then
-    DEB_BUILD_OPTIONS="${DEB_BUILD_OPTIONS:+$DEB_BUILD_OPTIONS }nocheck"
-    export DEB_BUILD_OPTIONS
+args=(-us -uc)
+if [[ $source_pkg == 1 ]]; then args+=(-sa); else args+=(-b); fi
+if [[ $no_check == 1 ]]; then
+    export DEB_BUILD_OPTIONS="${DEB_BUILD_OPTIONS:+$DEB_BUILD_OPTIONS }nocheck"
 fi
+info "running dpkg-buildpackage ${args[*]} in $srcdir"
+(cd "$srcdir" && dpkg-buildpackage "${args[@]}")
 
-info "running dpkg-buildpackage $*"
-(cd "$srcdir" && dpkg-buildpackage "$@")
-
-# --- Check the result -------------------------------------------------------
+# --- Check the .deb ---------------------------------------------------------
 arch=$(dpkg-architecture -qDEB_HOST_ARCH)
-changes="$out/${source}_${version#*:}_${arch}.changes"
+deb=$out/${source}_${version#*:}_${arch}.deb
+[[ -f "$deb" ]] || die "$deb was not built"
+info "checking $deb"
+dpkg-deb -f "$deb" Package Version Architecture Installed-Size Depends | sed 's/^/  /'
 
-if [ "$lintian" = 1 ]; then
-    if command -v lintian >/dev/null 2>&1; then
-        info "running lintian"
-        lintian --info --display-info --pedantic "$changes" || \
-            info "lintian reported problems (see above)"
-    else
-        info "lintian not installed; skipping (sudo apt install lintian)"
-    fi
+check=$work/check
+dpkg-deb -x "$deb" "$check"
+exe=$check/usr/games/$EXE_NAME
+[[ -x "$exe" ]] || die "the package has no /usr/games/$EXE_NAME"
+for f in "usr/share/applications/$EXE_NAME.desktop" "usr/share/man/man6/$EXE_NAME.6.gz" \
+         "usr/share/icons/hicolor/256x256/apps/$EXE_NAME.png" usr/share/metainfo; do
+    [[ -e "$check/$f" ]] || die "the package has no /$f"
+done
+if command -v desktop-file-validate >/dev/null 2>&1; then
+    desktop-file-validate "$check/usr/share/applications/$EXE_NAME.desktop"
 fi
+if ldd "$exe" | grep "not found"; then die "$EXE_NAME needs libraries this system lacks"; fi
 
-info "done; packages are in $out:"
-ls -1 "$out" | grep -E "^${source}_" | sed 's/^/  /'
+smoke=("${SMOKE_ARGS[@]//@DIR@/$check}")
+SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy "$exe" "${smoke[@]}" ||
+    die "$EXE_NAME ${smoke[*]} failed"
+[[ -s "$check/smoke.bmp" ]] || die "$EXE_NAME did not render a frame"
+info "the game starts and renders off-screen"
+
+if [[ -n "$copy_to" ]]; then
+    mkdir -p "$copy_to"
+    cp "$deb" "$copy_to/"
+    info "copied to $copy_to/$(basename "$deb")"
+fi
+info "done: $deb"
